@@ -93,6 +93,40 @@ ggseg.plot_jhu(data, background='k', edgecolor='w', cmap='Spectral',
 
 The comprehensive list of applicable regions can be found in this [folder](https://github.com/ggseg/python-ggseg/tree/main/ggseg/data/jhu).
 
+
+
+### R ggseg polygon atlas interoperability
+
+`python-ggseg` can also render 2D polygon atlas tables exported from R `ggseg`.
+This is useful when strict R/Python visual parity is needed: both backends can
+render the same atlas coordinates, and an optional `fill_hex` column can be used
+as identity colors for exact cross-backend color matching.
+
+```python
+import ggseg
+
+atlas = ggseg.read_polygon_atlas("dk_polygons.csv")
+
+# Join region-level values by the R ggseg label column.
+plot_data = ggseg.join_polygon_values(
+    atlas,
+    {"bankssts_left": 1.1, "bankssts_right": 1.4},
+    match_column="label",
+)
+
+# Render by numeric value.
+ggseg.plot_polygons(plot_data, value_column="value", show=False)
+
+# Or render exact precomputed colors, if the table contains fill_hex.
+ggseg.plot_polygons(plot_data, fill_column="fill_hex", show=False)
+```
+
+Expected polygon atlas columns are:
+
+```text
+label, region, hemi, view, x, y, .group, subgroup, .feature_id
+```
+
 ## Tests
 
 The current development version of `python-ggseg` has a coverage rate close to 100%.

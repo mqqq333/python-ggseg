@@ -304,3 +304,247 @@ def plot_aseg(data, cmap='Spectral', background='k', edgecolor='w', ylabel='',
     _add_colorbar_(ax, cmap, norm, edgecolor, fontsize*0.75, ylabel)
 
     plt.show()
+
+# -----------------------------------------------------------------------------
+# Polygon atlas interoperability API
+# -----------------------------------------------------------------------------
+
+POLYGON_ATLAS_REQUIRED_COLUMNS = (
+    'label', 'region', 'hemi', 'view', 'x', 'y', '.group', 'subgroup',
+    '.feature_id'
+)
+
+
+def read_polygon_atlas(path):
+    """Read an R ggseg-style 2D polygon atlas table.
+
+    Parameters
+    ----------
+    path : str or path-like
+        CSV file containing at least the canonical polygon atlas columns:
+        label, region, hemi, view, x, y, .group, subgroup, .feature_id.
+
+    Returns
+    -------
+    list of dict
+        One row per polygon coordinate. Numeric x/y coordinates are converted
+        to float; all other columns are preserved as strings.
+    """
+    import csv
+
+    rows = []
+    with open(path, newline='', encoding='utf-8-sig') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            if row.get('x') not in (None, ''):
+                row['x'] = float(row['x'])
+            if row.get('y') not in (None, ''):
+                row['y'] = float(row['y'])
+            rows.append(row)
+    validate_polygon_atlas(rows)
+    return rows
+
+
+def validate_polygon_atlas(atlas):
+    """Validate the canonical R ggseg polygon atlas schema.
+
+    Raises
+    ------
+    ValueError
+        If the atlas is empty or missing required columns.
+    """
+    if not atlas:
+        raise ValueError('Polygon atlas is empty')
+    cols = set(atlas[0].keys())
+    missing = [c for c in POLYGON_ATLAS_REQUIRED_COLUMNS if c not in cols]
+    if missing:
+        raise ValueError('Polygon atlas missing required columns: %s' %
+                         ', '.join(missing))
+    return True
+
+
+def join_polygon_values(atlas, data, match_column='label', value_column='value',
+                        strict=False):
+    """Join region-level values to a polygon atlas table.
+
+    Parameters
+    ----------
+    atlas : list of dict
+        Polygon atlas rows, typically returned by ``read_polygon_atlas``.
+    data : dict or iterable of dict
+        Region-level values. A dict is interpreted as {match_key: value}. If an
+        iterable of dict rows is supplied, each row must contain match_column
+        and value_column.
+    match_column : str
+        Atlas/data key used for joining, commonly 'label' or 'region'.
+    value_column : str
+        Name of the value column written to returned rows.
+    strict : bool
+        If True, raise when input keys are not present in the atlas.
+
+    Returns
+    -------
+    list of dict
+        Copy of atlas rows with a joined value column.
+    """
+    validate_polygon_atlas(atlas)
+    if match_column not in atlas[0]:
+        raise ValueError('Atlas missing match column: %s' % match_column)
+
+    if isinstance(data, dict):
+        values = data
+    else:
+        values = {}
+        for row in data:
+            values[row[match_column]] = row[value_column]
+
+    atlas_keys = set(row[match_column] for row in atlas)
+    unmatched = set(values.keys()).difference(atlas_keys)
+    if unmatched and strict:
+        raise ValueError('Input keys not found in atlas: %s' %
+                         ', '.join(sorted(unmatched)))
+
+    joined = []
+    for row in atlas:
+        out = dict(row)
+        key = row[match_column]
+        out[value_column] = values.get(key, None)
+        joined.append(out)
+    return joined
+
+
+def _polygon_value_colors_(rows, value_column, cmap, vminmax, na_color):
+    import math
+    import matplotlib
+
+    values = []
+    for row in rows:
+        value = row.get(value_column)
+        if value not in (None, ''):
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                continue
+            if not math.isnan(value):
+                values.append(value)
+
+    if not values:
+        return None, None, [na_color for _ in rows]
+
+    cmap_obj = matplotlib.cm.get_cmap(cmap)
+    if vminmax == [] or vminmax is None:
+        vmin, vmax = min(values), max(values)
+    else:
+        vmin, vmax = vminmax
+    norm = matplotlib.colors.Normalize(vmin=vmin, vmax=vmax)
+
+    colors = []
+    for row in rows:
+        value = row.get(value_column)
+        if value in (None, ''):
+            colors.append(na_color)
+        else:
+            try:
+                colors.append(cmap_obj(norm(float(value))))
+            except (TypeError, ValueError):
+                colors.append(na_color)
+    return cmap_obj, norm, colors
+
+
+def _group_polygon_rows_(rows):
+    from collections import OrderedDict
+
+    features = OrderedDict()
+    xs = []
+    ys = []
+    for row in rows:
+        fid = row['.feature_id']
+        subgroup = row.get('subgroup') or '1'
+        features.setdefault(fid, OrderedDict())
+        features[fid].setdefault(subgroup, [])
+        x = float(row['x'])
+        y = float(row['y'])
+        features[fid][subgroup].append((x, y, row))
+        xs.append(x)
+        ys.append(y)
+    return features, xs, ys
+
+
+def plot_polygons(atlas, data=None, match_column='label', value_column='value',
+                  fill_column=None, cmap='Spectral', vminmax=[],
+                  background='w', edgecolor='k', na_color='gray',
+                  linewidth=1, figsize=(12, 8), title='', fontsize=15,
+                  add_colorbar=True, ylabel='', ax=None, show=True):
+    """Plot a shared 2D polygon atlas table.
+
+    This function supports R ggseg-exported polygon atlas tables and is intended
+    for strict R/Python visual parity workflows. If ``fill_column`` is provided
+    (for example ``fill_hex``), colors are used as identity colors and no
+    colormap remapping is performed.
+
+    Parameters
+    ----------
+    atlas : list of dict
+        Polygon atlas rows.
+    data : dict or iterable of dict, optional
+        Region-level values to join before plotting.
+    match_column : str
+        Join key, commonly 'label' or 'region'.
+    value_column : str
+        Numeric value column to color by when fill_column is not supplied.
+    fill_column : str, optional
+        Identity color column such as 'fill_hex'.
+    show : bool
+        If True, call matplotlib.pyplot.show(). Set False in tests/scripts.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        Axis containing the polygon plot.
+    """
+    import matplotlib.pyplot as plt
+    import matplotlib.patches as patches
+
+    validate_polygon_atlas(atlas)
+    rows = join_polygon_values(atlas, data, match_column, value_column) if data is not None else [dict(r) for r in atlas]
+
+    features, xs, ys = _group_polygon_rows_(rows)
+    if ax is None:
+        fig, ax = plt.subplots(figsize=figsize, facecolor=background)
+    else:
+        fig = ax.figure
+        fig.set_facecolor(background)
+    ax.set_facecolor(background)
+
+    if fill_column is not None:
+        colors = [row.get(fill_column) or na_color for row in rows]
+        cmap_obj, norm = None, None
+    else:
+        cmap_obj, norm, colors = _polygon_value_colors_(rows, value_column, cmap, vminmax, na_color)
+
+    row_color = {id(row): color for row, color in zip(rows, colors)}
+    for rings in features.values():
+        for points_rows in rings.values():
+            points = [(x, y) for x, y, _row in points_rows]
+            if len(points) < 3:
+                continue
+            color = row_color[id(points_rows[0][2])]
+            ax.add_patch(patches.Polygon(points, closed=True, facecolor=color,
+                                         edgecolor=edgecolor, linewidth=linewidth,
+                                         joinstyle='round'))
+
+    padx = (max(xs) - min(xs)) * 0.04 if xs else 1
+    pady = (max(ys) - min(ys)) * 0.04 if ys else 1
+    ax.set_xlim(min(xs) - padx, max(xs) + padx)
+    ax.set_ylim(min(ys) - pady, max(ys) + pady)
+    ax.set_aspect('equal')
+    ax.axis('off')
+    ax.set_title(title, fontsize=fontsize, color=edgecolor)
+
+    if add_colorbar and cmap_obj is not None and norm is not None:
+        _add_colorbar_(ax, cmap_obj, norm, edgecolor, fontsize * 0.75, ylabel)
+
+    if show:
+        plt.show()
+    return ax
+

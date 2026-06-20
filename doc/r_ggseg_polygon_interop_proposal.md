@@ -2,7 +2,7 @@
 
 ## Executive summary
 
-This proposal adds a small interoperability layer to `python-ggseg`: the ability to load, validate, join, and render cortical atlas polygon tables exported from R `ggseg`. The goal is not to replace the native Python atlas workflow, but to provide a reproducible bridge between the larger R `ggseg` atlas ecosystem and Python-based neuroimaging pipelines.
+This document describes and accompanies a small interoperability layer for `python-ggseg`: the ability to load, validate, join, and render cortical atlas polygon tables exported from R `ggseg`. The goal is not to replace the native Python atlas workflow, but to provide a reproducible bridge between the larger R `ggseg` atlas ecosystem and Python-based neuroimaging pipelines.
 
 The key idea is simple: use a shared polygon atlas file as the source of truth for geometry, and optionally use a precomputed `fill_hex` column as the source of truth for colors. This makes Python and R outputs comparable at the data and figure level.
 
@@ -12,6 +12,20 @@ R ggseg atlas object
       -> python-ggseg render
       -> R ggseg / ggplot render
 ```
+
+
+
+## Implemented minimal API in this PR
+
+This PR includes a first minimal implementation of the proposed interoperability path:
+
+- `read_polygon_atlas(path)` reads a canonical R `ggseg` polygon CSV and converts `x`/`y` to numeric coordinates.
+- `validate_polygon_atlas(atlas)` checks the required schema.
+- `join_polygon_values(atlas, data, match_column="label", value_column="value")` joins region-level values by an explicit key.
+- `plot_polygons(...)` renders the shared polygon table in Matplotlib.
+- `fill_column="fill_hex"` uses identity colors and avoids backend-specific colormap remapping.
+
+The implementation is intentionally additive and does not change existing `plot_dk`, `plot_aseg`, or `plot_jhu` behavior.
 
 ## Background
 
